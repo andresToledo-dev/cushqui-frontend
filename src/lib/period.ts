@@ -116,7 +116,32 @@ export function rangeLabel(p: Period): string {
   return `${shortDate(from)} - ${shortDate(to)}`;
 }
 
-/** "esta semana", "este mes", "este año". */
-export function thisPeriodWord(mode: PeriodMode): string {
-  return mode === "week" ? "esta semana" : mode === "month" ? "este mes" : "este año";
+/** Con qué se compara un periodo: con el anterior o con las mismas fechas del año pasado. */
+export type CompareMode = "previous" | "lastYear";
+
+/** Mueve una fecha `months` meses atrás; si ese día no existe (31 de noviembre) usa el último del mes. */
+function monthsBack(d: Date, months: number): Date {
+  const lastDay = new Date(d.getFullYear(), d.getMonth() - months + 1, 0).getDate();
+  return startOfDay(d.getFullYear(), d.getMonth() - months, Math.min(d.getDate(), lastDay));
+}
+
+/**
+ * Fechas con las que se compara un periodo.
+ * - Las semanas se recortan al mes, así que se comparan con los mismos días de 7 días antes: si no, una
+ *   semana de 2 días se compararía con una de 7.
+ * - Un periodo en curso se compara solo hasta el día equivalente a hoy.
+ */
+export function comparisonRange(p: Period, mode: CompareMode, now = new Date()): { from: Date; to: Date } {
+  const back = (d: Date) => {
+    if (mode === "lastYear" || p.mode === "year") return monthsBack(d, 12);
+    if (p.mode === "month") return monthsBack(d, 1);
+    return startOfDay(d.getFullYear(), d.getMonth(), d.getDate() - 7);
+  };
+  const range = periodRange(p);
+  const from = back(range.from);
+  if (p.mode !== "week" && !containsNow(p, now)) {
+    return periodRange({ ...p, year: from.getFullYear(), month: from.getMonth() });
+  }
+  const to = back(containsNow(p, now) ? now : range.to);
+  return { from, to: endOfDay(to.getFullYear(), to.getMonth(), to.getDate()) };
 }

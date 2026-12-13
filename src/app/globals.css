@@ -15,6 +15,9 @@
   --color-ok: #34d399;
   --color-warn: #facc15;
   --color-danger: #f87171;
+  /* Gráficos: distinguibles con daltonismo (ok y danger no lo son entre sí). */
+  --color-income: #22a97c;
+  --color-expense: #ea6510;
 
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-heading), var(--font-body), ui-sans-serif, sans-serif;

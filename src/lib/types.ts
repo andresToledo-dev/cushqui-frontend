@@ -75,6 +75,78 @@ export interface Paginated<T> {
   meta: { page: number; limit: number; total: number; totalPages: number };
 }
 
+export interface OverviewChange {
+  amount: number;
+  /** null si el valor anterior es 0. */
+  percentage: number | null;
+}
+
+export interface OverviewSummary {
+  openingBalance: number;
+  /** openingBalance + income - expenses + transfersIn - transfersOut + adjustments + openings. */
+  closingBalance: number;
+  income: number;
+  expenses: number;
+  net: number;
+  /** Solo con una cuenta: entre todas las cuentas las transferencias se anulan. */
+  transfersIn: number;
+  transfersOut: number;
+  /** Con signo. */
+  adjustments: number;
+  openings: number;
+  transactionCount: number;
+}
+
+export interface OverviewPoint {
+  /** YYYY-MM-DD o YYYY-MM, según groupBy. */
+  period: string;
+  income: number;
+  expenses: number;
+  /** null si el día o mes aún no ha empezado. */
+  closingBalance: number | null;
+}
+
+interface OverviewShare {
+  /** null: sin clasificar o sin subcategoría. */
+  name: string | null;
+  amount: number;
+  percentage: number;
+  previousAmount: number | null;
+  change: OverviewChange | null;
+}
+
+export interface OverviewSubcategory extends OverviewShare {
+  subcategoryId: string | null;
+}
+
+export interface OverviewCategory extends OverviewShare {
+  type: TxType;
+  categoryId: string | null;
+  subcategories: OverviewSubcategory[];
+}
+
+/** GET /statistics/overview: siempre con los valores reales, aunque una cuenta tenga el balance oculto. */
+export interface Overview {
+  currency: string;
+  summary: OverviewSummary;
+  comparison: {
+    summary: OverviewSummary;
+    changes: { income: OverviewChange; expenses: OverviewChange; net: OverviewChange };
+  } | null;
+  series: OverviewPoint[];
+  categories: OverviewCategory[];
+}
+
+export interface OverviewQuery {
+  from: string;
+  to: string;
+  compareFrom: string;
+  compareTo: string;
+  accountId?: string;
+  groupBy: "day" | "month";
+  timeZone: string;
+}
+
 export interface Dashboard {
   totalBalance: number;
   monthlyIncome: number;

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChartColumn, LayoutGrid, List, LogOut, PanelLeft, Plug, Ticket, Wallet } from "lucide-react";
+import { ChartColumn, ChartLine, LayoutGrid, List, LogOut, PanelLeft, Plug, Ticket, Wallet } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useState, type MouseEventHandler, type ReactNode, type RefObject } from "react";
@@ -11,6 +11,7 @@ import { Spinner } from "./ui";
 
 const NAV = [
   { href: "/", label: "Inicio", icon: ChartColumn },
+  { href: "/estadisticas", label: "Estadísticas", icon: ChartLine },
   { href: "/transacciones", label: "Transacciones", icon: List },
   { href: "/cuentas", label: "Cuentas", icon: Wallet },
   { href: "/categorias", label: "Categorías", icon: LayoutGrid },
