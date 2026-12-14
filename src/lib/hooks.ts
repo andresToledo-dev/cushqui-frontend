@@ -5,7 +5,7 @@ import useSWR, { mutate } from "swr";
 import { api } from "./api";
 import { colorFor, defaultAccountIcon, knownIcon, normalizeIcon, safeColor } from "./icons";
 import { kindOf, useMeta } from "./meta";
-import type { Account, Category, CategoryKind, Movement, MovementFilters, TxFilters } from "./types";
+import type { Account, Category, CategoryKind, Movement, MovementFilters, OverviewQuery, TxFilters } from "./types";
 
 export interface AccountView extends Omit<Account, "icon" | "color"> {
   icon: string;
@@ -155,6 +155,10 @@ export function useCategories() {
 
 export function useTransactions(filters: TxFilters | null) {
   return useSWR(filters ? ["transactions-all", JSON.stringify(filters)] : null, () => api.allTransactions(filters!));
+}
+
+export function useOverview(query: OverviewQuery) {
+  return useSWR(["overview", JSON.stringify(query)], () => api.overview(query));
 }
 
 export function useTransaction(id: string | null) {

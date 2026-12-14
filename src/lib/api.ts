@@ -4,6 +4,8 @@ import type {
   Category,
   CategoryKind,
   Dashboard,
+  Overview,
+  OverviewQuery,
   Integration,
   IntegrationType,
   Invitation,
@@ -218,6 +220,8 @@ export const api = {
   movements: (f: MovementFilters = {}) => request<Paginated<Movement>>(`/movements${qs(f)}`),
 
   dashboard: () => request<Dashboard>("/dashboard"),
+  /** Todo lo que muestra Estadísticas para un periodo y su comparación. */
+  overview: (q: OverviewQuery) => request<Overview>(`/statistics/overview${qs(q)}`),
 
   integrations: () => request<Integration[]>("/integrations"),
   integration: (id: string) => request<Integration>(`/integrations/${id}`),

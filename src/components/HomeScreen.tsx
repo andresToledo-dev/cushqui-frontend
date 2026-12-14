@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { money } from "@/lib/format";
 import { useAccounts, useCategories, useTabScroll, useTransactions, type CategoryView } from "@/lib/hooks";
 import { NEUTRAL } from "@/lib/icons";
-import { containsNow, periodRange, thisPeriodWord } from "@/lib/period";
+import { periodRange } from "@/lib/period";
 import { usePeriod } from "@/lib/period-store";
 import { HOME_ACCOUNT_KEY } from "@/lib/prefs";
 import type { Transaction } from "@/lib/types";
@@ -120,19 +120,8 @@ export function HomeScreen() {
     accountId: effectiveAccountId ?? undefined,
   });
 
-  // El saldo viene del backend (cuentas). Aquí solo se calcula la variación del periodo.
+  // El saldo viene del backend (cuentas).
   const balance = account ? account.balance : total;
-  const net = useMemo(
-    () =>
-      (txs ?? []).reduce((acc, t) => {
-        // En "Total", los movimientos de una cuenta que no suma tampoco cuentan en la variación.
-        if (!account && accountsById.get(t.accountId)?.balanceVisible === false) return acc;
-        return acc + (t.type === "INCOME" ? t.amount : -t.amount);
-      }, 0),
-    [txs, account, accountsById],
-  );
-  const startBalance = balance - net;
-  const pct = containsNow(period) && startBalance > 0 ? (net / startBalance) * 100 : null;
 
   const ofKind = useMemo(() => (txs ?? []).filter((t) => t.type === kind), [txs, kind]);
   const kindWord = kind === "EXPENSE" ? "gastos" : "ingresos";
@@ -235,10 +224,6 @@ export function HomeScreen() {
   };
 
   const categoryTitle = category?.name ?? inCategory[0]?.categoryName ?? "Categoría";
-  const variation =
-    pct !== null
-      ? `${net >= 0 ? "▲" : "▼"} ${Math.abs(pct).toLocaleString("es-ES", { maximumFractionDigits: 1 })}% ${thisPeriodWord(period.mode)}`
-      : `${net >= 0 ? "+" : "-"}${money(Math.abs(net))} EUR en el periodo`;
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -261,9 +246,6 @@ export function HomeScreen() {
         <div className="mt-2 text-center">
           <p className="num text-[34px] leading-tight font-semibold" aria-label="Balance">
             {accountsLoaded ? money(balance) : "—"} <span className="text-base font-medium text-muted">EUR</span>
-          </p>
-          <p className={`h-4 text-xs font-medium ${net >= 0 ? "text-ok" : "text-danger"}`}>
-            {txs && accountsLoaded ? variation : ""}
           </p>
         </div>
 

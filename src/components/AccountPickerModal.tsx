@@ -5,36 +5,43 @@ import { money } from "@/lib/format";
 import { useAccounts } from "@/lib/hooks";
 import { Button, IconBadge, Modal } from "./ui";
 
-/** Modal con radio buttons para elegir "Total" o una cuenta concreta. */
+/**
+ * Modal con radio buttons para elegir "Total" o una cuenta concreta.
+ * Con `showAll` ignora la visibilidad: salen todas las cuentas y el total es el real (Estadísticas).
+ */
 export function AccountPickerModal({
   open,
   value,
+  showAll = false,
   onClose,
   onSelect,
 }: {
   open: boolean;
   value: string | null;
+  showAll?: boolean;
   onClose: () => void;
   onSelect: (id: string | null) => void;
 }) {
-  return open ? <PickerBody value={value} onClose={onClose} onSelect={onSelect} /> : null;
+  return open ? <PickerBody value={value} showAll={showAll} onClose={onClose} onSelect={onSelect} /> : null;
 }
 
 function PickerBody({
   value,
+  showAll = false,
   onClose,
   onSelect,
 }: {
   value: string | null;
+  showAll?: boolean;
   onClose: () => void;
   onSelect: (id: string | null) => void;
 }) {
-  const { accounts, total } = useAccounts();
+  const { accounts, total, realTotal } = useAccounts();
   const [choice, setChoice] = useState<string>(value ?? "__total");
   const rows = [
-    { id: "__total", name: "Total", icon: "archive", color: "#34d399", balance: total },
+    { id: "__total", name: showAll ? "Todas las cuentas" : "Total", icon: "archive", color: "#34d399", balance: showAll ? realTotal : total },
     ...accounts
-      .filter((a) => a.visibleInList)
+      .filter((a) => showAll || a.visibleInList)
       .map((a) => ({ id: a.id, name: a.name, icon: a.icon, color: a.color, balance: a.balance })),
   ];
 
