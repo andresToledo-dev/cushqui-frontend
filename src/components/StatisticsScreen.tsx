@@ -1,19 +1,21 @@
 "use client";
 
 import { ChevronDown, TriangleAlert } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { money } from "@/lib/format";
-import { useAccounts, useCategories, useOverview } from "@/lib/hooks";
+import { leftScreenState, useAccounts, useCategories, useOverview, useTabScroll } from "@/lib/hooks";
 import { NEUTRAL } from "@/lib/icons";
 import { comparisonRange, containsNow, periodRange, shortDate, type CompareMode, type PeriodMode } from "@/lib/period";
 import { usePeriod } from "@/lib/period-store";
-import type { Overview, OverviewCategory, OverviewChange, TxType } from "@/lib/types";
+import type { Overview, OverviewCategory, OverviewChange, OverviewQuery, TxType } from "@/lib/types";
 import { AccountPickerModal } from "./AccountPickerModal";
 import { FixedScreen, SidebarToggle } from "./AppShell";
 import { PeriodFilter } from "./PeriodFilter";
 import { BalanceChart, FlowChart, pointLabel } from "./StatisticsCharts";
+import { statisticsMovementsHref } from "./StatisticsTransactionsScreen";
 import { Button, EmptyState, IconBadge, Spinner, Tabs } from "./ui";
 
+const SCREEN = "estadisticas";
 const COMPARE_KEY = "cushqui.stats.compare";
 /** Categorías que se muestran en "Qué ha cambiado". */
 const MAX_CHANGES = 6;
@@ -32,12 +34,16 @@ function readCompare(): CompareMode {
 }
 
 const percent = (n: number) => `${n.toLocaleString("es-ES", { maximumFractionDigits: 1 })} %`;
+const dayFmt = new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" });
 const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${money(Math.abs(n))}`;
 
 /** Estadísticas de un periodo. Los cálculos los hace el backend (GET /statistics/overview). */
 export function StatisticsScreen() {
   const [period, setPeriod] = usePeriod();
-  const [accountId, setAccountId] = useState<string | null>(null);
+  // Al volver de los movimientos de una barra se recuperan la cuenta, la barra y el scroll.
+  const [left] = useState(() => leftScreenState<{ accountId: string | null; pinned: string | null }>(SCREEN));
+  const [accountId, setAccountId] = useState<string | null>(left?.accountId ?? null);
+  const [pinned, setPinned] = useState<string | null>(left?.pinned ?? null);
   const [accountPicker, setAccountPicker] = useState(false);
   // La pantalla solo se pinta en el cliente (AppShell espera a montar), así que se puede leer el almacenamiento aquí.
   const [compare, setCompare] = useState<CompareMode>(readCompare);
@@ -46,7 +52,7 @@ export function StatisticsScreen() {
 
   const range = periodRange(period);
   const previous = comparisonRange(period, compare);
-  const { data, error, isLoading, isValidating, mutate } = useOverview({
+  const query: OverviewQuery = {
     from: range.from.toISOString(),
     to: range.to.toISOString(),
     compareFrom: previous.from.toISOString(),
@@ -54,7 +60,10 @@ export function StatisticsScreen() {
     accountId: account?.id,
     groupBy: period.mode === "year" ? "month" : "day",
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  });
+  };
+  const { data, error, isLoading, isValidating, mutate } = useOverview(query);
+  const listRef = useRef<HTMLDivElement>(null);
+  const { leaveOnLink } = useTabScroll(SCREEN, listRef, JSON.stringify(query), data !== undefined, { accountId, pinned });
 
   const changeCompare = (mode: CompareMode) => {
     setCompare(mode);
@@ -67,6 +76,8 @@ export function StatisticsScreen() {
     <>
       <FixedScreen
         toggle={false}
+        listRef={listRef}
+        onListClickCapture={leaveOnLink}
         header={
           <div className="border-b border-line pb-3">
             <div className="relative flex h-11 items-center justify-center">
@@ -123,9 +134,18 @@ export function StatisticsScreen() {
         ) : (
           // Al cambiar de periodo se mantienen los datos anteriores, atenuados, hasta que llegan los nuevos.
           <div className={`mt-4 flex flex-col gap-4 transition-opacity ${isLoading ? "opacity-50" : ""}`}>
-            <Summary data={data} current={containsNow(period)} compareLabel={`${shortDate(previous.from)} - ${shortDate(previous.to)}`} />
+            <Summary data={data} current={containsNow(period)} previous={previous} />
             <Card title="Ingresos y gastos">
-              <FlowChart series={data.series} income={data.summary.income} expenses={data.summary.expenses} />
+              <FlowChart
+                series={data.series}
+                income={data.summary.income}
+                expenses={data.summary.expenses}
+                pinned={pinned}
+                onPin={setPinned}
+                movementsHref={
+                  period.mode === "week" ? undefined : (point, type) => statisticsMovementsHref(point, type, account?.id)
+                }
+              />
             </Card>
             <Card title="Evolución del saldo">
               <BalanceChart series={data.series} currency={data.currency} />
@@ -167,7 +187,7 @@ function Delta({ change, goodUp }: { change: OverviewChange; goodUp: boolean }) 
 }
 
 /** Cómo se pasa del saldo inicial al final, y la comparación de ingresos, gastos y ahorro. */
-function Summary({ data, current, compareLabel }: { data: Overview; current: boolean; compareLabel: string }) {
+function Summary({ data, current, previous }: { data: Overview; current: boolean; previous: { from: Date; to: Date } }) {
   const s = data.summary;
   const diff = Math.round((s.closingBalance - s.openingBalance) * 100) / 100;
   const steps: [string, number][] = [
@@ -181,6 +201,9 @@ function Summary({ data, current, compareLabel }: { data: Overview; current: boo
   const c = data.comparison;
   // Con un ahorro anterior negativo el porcentaje no se entiende (de −100 a +50 sería "▲ 150 %"): se muestra el importe.
   const net = c && (c.summary.net > 0 ? c.changes.net : { ...c.changes.net, percentage: null });
+
+  // En curso se compara solo hasta el mismo día: se dice la fecha, para no confundirlo con el periodo entero.
+  const before = current ? `A ${dayFmt.format(previous.to)}` : "Antes";
 
   return (
     <>
@@ -208,17 +231,20 @@ function Summary({ data, current, compareLabel }: { data: Overview; current: boo
 
       <section>
         <div className="grid grid-cols-3 gap-2">
-          <Tile label="Ingresos" value={s.income} previous={c?.summary.income}>
+          <Tile label="Ingresos" value={s.income} before={before} previous={c?.summary.income}>
             {c && <Delta change={c.changes.income} goodUp />}
           </Tile>
-          <Tile label="Gastos" value={s.expenses} previous={c?.summary.expenses}>
+          <Tile label="Gastos" value={s.expenses} before={before} previous={c?.summary.expenses}>
             {c && <Delta change={c.changes.expenses} goodUp={false} />}
           </Tile>
-          <Tile label="Ahorro" value={s.net} previous={c?.summary.net}>
+          <Tile label="Ahorro" value={s.net} before={before} previous={c?.summary.net}>
             {net && <Delta change={net} goodUp />}
           </Tile>
         </div>
-        <p className="num mt-2 px-1 text-xs text-muted">Comparado con {compareLabel}</p>
+        <p className="num mt-2 px-1 text-xs text-muted">
+          Comparado con {current && "las mismas fechas: "}
+          {shortDate(previous.from)} - {shortDate(previous.to)}
+        </p>
       </section>
     </>
   );
@@ -233,13 +259,31 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Tile({ label, value, previous, children }: { label: string; value: number; previous?: number; children: ReactNode }) {
+function Tile({
+  label,
+  value,
+  before,
+  previous,
+  children,
+}: {
+  label: string;
+  value: number;
+  /** Texto que acompaña al valor anterior: "Antes" o "A 15 dic 2025". */
+  before: string;
+  previous?: number;
+  children: ReactNode;
+}) {
   return (
     <div className="min-w-0 rounded-2xl bg-surface p-3">
       <p className="text-xs text-muted">{label}</p>
       <p className="num mt-1 truncate text-[15px] font-semibold">{money(value)}</p>
       <p className="mt-1 truncate text-xs">{children}</p>
-      {previous !== undefined && <p className="num mt-0.5 truncate text-[11px] text-muted">Antes {money(previous)}</p>}
+      {previous !== undefined && (
+        <p className="num mt-1 text-[11px] leading-tight text-muted">
+          {before}
+          <span className="block truncate">{money(previous)}</span>
+        </p>
+      )}
     </div>
   );
 }

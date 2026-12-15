@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
+import Link from "next/link";
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { money } from "@/lib/format";
 import { MONTHS } from "@/lib/period";
-import type { OverviewPoint } from "@/lib/types";
+import type { OverviewPoint, TxType } from "@/lib/types";
 
 const axisFmt = new Intl.NumberFormat("es-ES", { notation: "compact", maximumFractionDigits: 1 });
 const axisLabel = (n: number) => (Math.abs(n) < 100_000 ? n.toLocaleString("es-ES") : axisFmt.format(n));
@@ -31,31 +33,46 @@ function niceStep(raw: number): number {
 }
 
 /**
- * Posición elegida con el ratón, el dedo o las flechas. Cada columna ocupa todo su ancho, así no hace falta
- * acertar en la barra. Con el dedo la selección se mantiene al levantarlo, para poder leerla.
+ * Columna que se está leyendo. Cada una ocupa todo su ancho, así no hace falta acertar en la barra.
+ * - Con el ratón encima se lee esa columna; al salir se vuelve a la fijada.
+ * - Tocar, hacer clic, deslizar el dedo o usar las flechas la fija. Tocarla otra vez (o Escape) la suelta.
+ * `pinned` es el `period` de la columna fijada: si cambia la serie y ya no está, deja de mostrarse.
  */
-function useScrub(count: number) {
-  const [active, setActive] = useState<number | null>(null);
-  const pick = (e: PointerEvent<HTMLElement>) => {
+function useScrub(series: OverviewPoint[], pinned: string | null, onPin: (period: string | null) => void) {
+  const [hover, setHover] = useState<number | null>(null);
+  const before = useRef<string | null>(null);
+  const last = series.length - 1;
+  const index = series.findIndex((p) => p.period === pinned);
+  const at = (e: MouseEvent<HTMLElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
-    const i = Math.floor(((e.clientX - box.left) / box.width) * count);
-    setActive(Math.min(count - 1, Math.max(0, i)));
+    return Math.min(last, Math.max(0, Math.floor(((e.clientX - box.left) / box.width) * series.length)));
   };
   const handlers = {
     tabIndex: 0,
-    onPointerDown: pick,
-    onPointerMove: pick,
-    onPointerLeave: (e: PointerEvent) => e.pointerType === "mouse" && setActive(null),
-    onBlur: () => setActive(null),
+    onPointerDown: () => {
+      before.current = pinned;
+    },
+    onPointerMove: (e: PointerEvent<HTMLElement>) => {
+      if (e.pointerType === "mouse") setHover(at(e));
+      else onPin(series[at(e)].period);
+    },
+    // El navegador se queda el gesto para desplazar la pantalla: se deja como estaba.
+    onPointerCancel: () => onPin(before.current),
+    onPointerLeave: () => setHover(null),
+    onClick: (e: MouseEvent<HTMLElement>) => {
+      const { period } = series[at(e)];
+      onPin(before.current === period ? null : period);
+    },
     onKeyDown: (e: KeyboardEvent) => {
-      if (e.key === "Escape") setActive(null);
+      if (e.key === "Escape") onPin(null);
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
       const step = e.key === "ArrowRight" ? 1 : -1;
-      setActive((i) => (i === null ? (step > 0 ? 0 : count - 1) : Math.min(count - 1, Math.max(0, i + step))));
+      const next = index < 0 ? (step > 0 ? 0 : last) : Math.min(last, Math.max(0, index + step));
+      onPin(series[next].period);
     },
   };
-  return { active: active !== null && active < count ? active : null, handlers };
+  return { active: hover !== null && hover <= last ? hover : index >= 0 ? index : null, handlers };
 }
 
 /** Marco común: lectura arriba, zona del gráfico, valores del eje a la derecha y fechas abajo. */
@@ -137,9 +154,26 @@ function Plot({
  * Ingresos y gastos en barras.
  * - Por meses (año): ingresos hacia arriba y gastos hacia abajo con la misma escala, para compararlos.
  * - Por días: una franja para cada uno con su propia escala, porque un sueldo haría invisibles los gastos diarios.
+ * Con `movementsHref`, al fijar una barra aparecen los enlaces a sus movimientos.
  */
-export function FlowChart({ series, income, expenses }: { series: OverviewPoint[]; income: number; expenses: number }) {
-  const { active, handlers } = useScrub(series.length);
+export function FlowChart({
+  series,
+  income,
+  expenses,
+  pinned,
+  onPin,
+  movementsHref,
+}: {
+  series: OverviewPoint[];
+  income: number;
+  expenses: number;
+  /** `period` de la barra fijada. */
+  pinned: string | null;
+  onPin: (period: string | null) => void;
+  movementsHref?: (period: string, type: TxType) => string;
+}) {
+  const { active, handlers } = useScrub(series, pinned, onPin);
+  const selected = series.find((p) => p.period === pinned);
   const maxIncome = Math.max(0, ...series.map((p) => p.income));
   const maxExpense = Math.max(0, ...series.map((p) => p.expenses));
   const point = active !== null ? series[active] : null;
@@ -171,34 +205,64 @@ export function FlowChart({ series, income, expenses }: { series: OverviewPoint[
   }
 
   return (
-    <Plot
-      series={series}
-      label="Ingresos y gastos"
-      active={active}
-      handlers={handlers}
-      ticks={ticks}
-      readout={
-        <>
-          <p className="text-xs text-muted">{point ? pointLabel(point.period) : "Total del periodo"}</p>
-          <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <Key color="var(--color-income)" label="Ingresos" value={point ? point.income : income} />
-            <Key color="var(--color-expense)" label="Gastos" value={point ? point.expenses : expenses} />
-          </p>
-        </>
-      }
-    >
-      {[...new Set([incomeBars.base, expenseBars.base])].map((top) => (
-        <span key={top} aria-hidden className="absolute inset-x-0 h-px bg-faint" style={{ top: `${top}%` }} />
-      ))}
-      <div aria-hidden className="absolute inset-0 flex">
-        {series.map((p, i) => (
-          <div key={p.period} className={`relative flex-1 transition-opacity ${active !== null && active !== i ? "opacity-45" : ""}`}>
-            <Bar value={p.income} bars={incomeBars} className="bg-income" />
-            <Bar value={p.expenses} bars={expenseBars} className="bg-expense" />
-          </div>
+    <div>
+      <Plot
+        series={series}
+        label="Ingresos y gastos"
+        active={active}
+        handlers={handlers}
+        ticks={ticks}
+        readout={
+          <>
+            <p className="text-xs text-muted">{point ? pointLabel(point.period) : "Total del periodo"}</p>
+            <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              <Key color="var(--color-income)" label="Ingresos" value={point ? point.income : income} />
+              <Key color="var(--color-expense)" label="Gastos" value={point ? point.expenses : expenses} />
+            </p>
+          </>
+        }
+      >
+        {[...new Set([incomeBars.base, expenseBars.base])].map((top) => (
+          <span key={top} aria-hidden className="absolute inset-x-0 h-px bg-faint" style={{ top: `${top}%` }} />
         ))}
-      </div>
-    </Plot>
+        <div aria-hidden className="absolute inset-0 flex">
+          {series.map((p, i) => (
+            <div key={p.period} className={`relative flex-1 transition-opacity ${active !== null && active !== i ? "opacity-45" : ""}`}>
+              <Bar value={p.income} bars={incomeBars} className="bg-income" />
+              <Bar value={p.expenses} bars={expenseBars} className="bg-expense" />
+            </div>
+          ))}
+        </div>
+      </Plot>
+      {movementsHref && (
+        // Alto fijo: al fijar una barra la pantalla no salta.
+        <div className="mt-3 flex min-h-[4.5rem] items-center border-t border-line pt-3">
+          {selected ? (
+            <div className="grid w-full grid-cols-2 gap-2">
+              <MovementsLink point={selected} type="INCOME" amount={selected.income} href={movementsHref(selected.period, "INCOME")} />
+              <MovementsLink point={selected} type="EXPENSE" amount={selected.expenses} href={movementsHref(selected.period, "EXPENSE")} />
+            </div>
+          ) : (
+            <p className="w-full text-center text-xs text-muted">Toca una barra para ver sus movimientos</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MovementsLink({ point, type, amount, href }: { point: OverviewPoint; type: TxType; amount: number; href: string }) {
+  const word = type === "INCOME" ? "ingresos" : "gastos";
+  const box = "flex min-w-0 items-center gap-2 rounded-xl bg-surface-2 px-3 py-2.5";
+  if (amount === 0) return <span className={`${box} text-sm text-faint`}>Sin {word}</span>;
+  return (
+    <Link href={href} className={`${box} transition hover:bg-surface-3 active:scale-[0.98]`}>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold">Ver {word}</span>
+        <span className="block truncate text-[11px] text-muted">{pointLabel(point.period)}</span>
+      </span>
+      <ChevronRight className="size-4 shrink-0 text-muted" />
+    </Link>
   );
 }
 
@@ -231,7 +295,8 @@ function Key({ color, label, value }: { color: string; label: string; value: num
 
 /** Saldo al final de cada día o mes. Se corta en el último periodo empezado. */
 export function BalanceChart({ series, currency }: { series: OverviewPoint[]; currency: string }) {
-  const { active, handlers } = useScrub(series.length);
+  const [pinned, setPinned] = useState<string | null>(null);
+  const { active, handlers } = useScrub(series, pinned, setPinned);
   const points = series.flatMap((p, i) => (p.closingBalance === null ? [] : [{ i, value: p.closingBalance, period: p.period }]));
   const last = points[points.length - 1];
   if (!last) return <p className="py-10 text-center text-sm text-muted">Este periodo aún no ha empezado.</p>;

@@ -91,6 +91,17 @@ export function containsNow(p: Period, now = new Date()): boolean {
   return now >= from && now <= to;
 }
 
+/** Fechas de un punto de Estadísticas: "2026-12" (mes) o "2026-12-01" (día). null si no es válido. */
+export function pointRange(key: string): { from: Date; to: Date } | null {
+  const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(key);
+  if (!match) return null;
+  const [year, month, day] = [Number(match[1]), Number(match[2]) - 1, match[3] ? Number(match[3]) : undefined];
+  const from = startOfDay(year, month, day ?? 1);
+  // 2026-13 o 2026-02-31 saltarían a otro mes.
+  if (from.getMonth() !== month) return null;
+  return { from, to: day === undefined ? endOfDay(year, month + 1, 0) : endOfDay(year, month, day) };
+}
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** 01/10/2025 */
