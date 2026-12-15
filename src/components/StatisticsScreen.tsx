@@ -1,19 +1,21 @@
 "use client";
 
 import { ChevronDown, TriangleAlert } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { money } from "@/lib/format";
-import { useAccounts, useCategories, useOverview } from "@/lib/hooks";
+import { leftScreenState, useAccounts, useCategories, useOverview, useTabScroll } from "@/lib/hooks";
 import { NEUTRAL } from "@/lib/icons";
 import { comparisonRange, containsNow, periodRange, shortDate, type CompareMode, type PeriodMode } from "@/lib/period";
 import { usePeriod } from "@/lib/period-store";
-import type { Overview, OverviewCategory, OverviewChange, TxType } from "@/lib/types";
+import type { Overview, OverviewCategory, OverviewChange, OverviewQuery, TxType } from "@/lib/types";
 import { AccountPickerModal } from "./AccountPickerModal";
 import { FixedScreen, SidebarToggle } from "./AppShell";
 import { PeriodFilter } from "./PeriodFilter";
 import { BalanceChart, FlowChart, pointLabel } from "./StatisticsCharts";
+import { statisticsMovementsHref } from "./StatisticsTransactionsScreen";
 import { Button, EmptyState, IconBadge, Spinner, Tabs } from "./ui";
 
+const SCREEN = "estadisticas";
 const COMPARE_KEY = "cushqui.stats.compare";
 /** Categorías que se muestran en "Qué ha cambiado". */
 const MAX_CHANGES = 6;
@@ -38,7 +40,10 @@ const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${money(Math.a
 /** Estadísticas de un periodo. Los cálculos los hace el backend (GET /statistics/overview). */
 export function StatisticsScreen() {
   const [period, setPeriod] = usePeriod();
-  const [accountId, setAccountId] = useState<string | null>(null);
+  // Al volver de los movimientos de una barra se recuperan la cuenta, la barra y el scroll.
+  const [left] = useState(() => leftScreenState<{ accountId: string | null; pinned: string | null }>(SCREEN));
+  const [accountId, setAccountId] = useState<string | null>(left?.accountId ?? null);
+  const [pinned, setPinned] = useState<string | null>(left?.pinned ?? null);
   const [accountPicker, setAccountPicker] = useState(false);
   // La pantalla solo se pinta en el cliente (AppShell espera a montar), así que se puede leer el almacenamiento aquí.
   const [compare, setCompare] = useState<CompareMode>(readCompare);
@@ -47,7 +52,7 @@ export function StatisticsScreen() {
 
   const range = periodRange(period);
   const previous = comparisonRange(period, compare);
-  const { data, error, isLoading, isValidating, mutate } = useOverview({
+  const query: OverviewQuery = {
     from: range.from.toISOString(),
     to: range.to.toISOString(),
     compareFrom: previous.from.toISOString(),
@@ -55,7 +60,10 @@ export function StatisticsScreen() {
     accountId: account?.id,
     groupBy: period.mode === "year" ? "month" : "day",
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  });
+  };
+  const { data, error, isLoading, isValidating, mutate } = useOverview(query);
+  const listRef = useRef<HTMLDivElement>(null);
+  const { leaveOnLink } = useTabScroll(SCREEN, listRef, JSON.stringify(query), data !== undefined, { accountId, pinned });
 
   const changeCompare = (mode: CompareMode) => {
     setCompare(mode);
@@ -68,6 +76,8 @@ export function StatisticsScreen() {
     <>
       <FixedScreen
         toggle={false}
+        listRef={listRef}
+        onListClickCapture={leaveOnLink}
         header={
           <div className="border-b border-line pb-3">
             <div className="relative flex h-11 items-center justify-center">
@@ -126,7 +136,16 @@ export function StatisticsScreen() {
           <div className={`mt-4 flex flex-col gap-4 transition-opacity ${isLoading ? "opacity-50" : ""}`}>
             <Summary data={data} current={containsNow(period)} previous={previous} />
             <Card title="Ingresos y gastos">
-              <FlowChart series={data.series} income={data.summary.income} expenses={data.summary.expenses} />
+              <FlowChart
+                series={data.series}
+                income={data.summary.income}
+                expenses={data.summary.expenses}
+                pinned={pinned}
+                onPin={setPinned}
+                movementsHref={
+                  period.mode === "week" ? undefined : (point, type) => statisticsMovementsHref(point, type, account?.id)
+                }
+              />
             </Card>
             <Card title="Evolución del saldo">
               <BalanceChart series={data.series} currency={data.currency} />
