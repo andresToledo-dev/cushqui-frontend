@@ -130,29 +130,26 @@ export function rangeLabel(p: Period): string {
 /** Con qué se compara un periodo: con el anterior o con las mismas fechas del año pasado. */
 export type CompareMode = "previous" | "lastYear";
 
-/** Mueve una fecha `months` meses atrás; si ese día no existe (31 de noviembre) usa el último del mes. */
-function monthsBack(d: Date, months: number): Date {
-  const lastDay = new Date(d.getFullYear(), d.getMonth() - months + 1, 0).getDate();
-  return startOfDay(d.getFullYear(), d.getMonth() - months, Math.min(d.getDate(), lastDay));
-}
-
 /**
- * Fechas con las que se compara un periodo.
- * - Las semanas se recortan al mes, así que se comparan con los mismos días de 7 días antes: si no, una
- *   semana de 2 días se compararía con una de 7.
- * - Un periodo en curso se compara solo hasta el día equivalente a hoy.
+ * Fechas con las que se compara un periodo, siempre completas aunque el actual esté en curso: así "Antes" es
+ * el mismo número que se ve al ir a ese mes o año.
+ * Las semanas se recortan al mes, así que se comparan con los mismos días de 7 días antes: si no, una semana
+ * de 2 días se compararía con una de 7.
  */
-export function comparisonRange(p: Period, mode: CompareMode, now = new Date()): { from: Date; to: Date } {
-  const back = (d: Date) => {
-    if (mode === "lastYear" || p.mode === "year") return monthsBack(d, 12);
-    if (p.mode === "month") return monthsBack(d, 1);
-    return startOfDay(d.getFullYear(), d.getMonth(), d.getDate() - 7);
-  };
-  const range = periodRange(p);
-  const from = back(range.from);
-  if (p.mode !== "week" && !containsNow(p, now)) {
-    return periodRange({ ...p, year: from.getFullYear(), month: from.getMonth() });
+export function comparisonRange(p: Period, mode: CompareMode): { from: Date; to: Date } {
+  if (p.mode === "year") return periodRange({ ...p, year: p.year - 1 });
+  if (p.mode === "month") return periodRange(mode === "lastYear" ? { ...p, year: p.year - 1 } : shiftPeriod(p, -1));
+  const { from, to } = periodRange(p);
+  if (mode === "previous") {
+    return {
+      from: startOfDay(from.getFullYear(), from.getMonth(), from.getDate() - 7),
+      to: endOfDay(to.getFullYear(), to.getMonth(), to.getDate() - 7),
+    };
   }
-  const to = back(containsNow(p, now) ? now : range.to);
-  return { from, to: endOfDay(to.getFullYear(), to.getMonth(), to.getDate()) };
+  // El 29 de febrero no existe el año anterior: se usa el último día del mes.
+  const lastDay = new Date(p.year - 1, p.month + 1, 0).getDate();
+  return {
+    from: startOfDay(p.year - 1, p.month, Math.min(from.getDate(), lastDay)),
+    to: endOfDay(p.year - 1, p.month, Math.min(to.getDate(), lastDay)),
+  };
 }

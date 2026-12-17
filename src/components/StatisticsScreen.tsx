@@ -34,7 +34,6 @@ function readCompare(): CompareMode {
 }
 
 const percent = (n: number) => `${n.toLocaleString("es-ES", { maximumFractionDigits: 1 })} %`;
-const dayFmt = new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" });
 const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${money(Math.abs(n))}`;
 
 /** Estadísticas de un periodo. Los cálculos los hace el backend (GET /statistics/overview). */
@@ -228,9 +227,6 @@ function Summary({ data, current, previous }: { data: Overview; current: boolean
   // Con un ahorro anterior negativo el porcentaje no se entiende (de −100 a +50 sería "▲ 150 %"): se muestra el importe.
   const net = c && (c.summary.net > 0 ? c.changes.net : { ...c.changes.net, percentage: null });
 
-  // En curso se compara solo hasta el mismo día: se dice la fecha, para no confundirlo con el periodo entero.
-  const before = current ? `A ${dayFmt.format(previous.to)}` : "Antes";
-
   return (
     <>
       <section className="rounded-2xl bg-surface p-4">
@@ -252,18 +248,18 @@ function Summary({ data, current, previous }: { data: Overview; current: boolean
 
       <section>
         <div className="grid grid-cols-3 gap-2">
-          <Tile label="Ingresos" value={s.income} before={before} previous={c?.summary.income}>
+          <Tile label="Ingresos" value={s.income} previous={c?.summary.income}>
             {c && <Delta change={c.changes.income} goodUp />}
           </Tile>
-          <Tile label="Gastos" value={s.expenses} before={before} previous={c?.summary.expenses}>
+          <Tile label="Gastos" value={s.expenses} previous={c?.summary.expenses}>
             {c && <Delta change={c.changes.expenses} goodUp={false} />}
           </Tile>
-          <Tile label="Ahorro" value={s.net} before={before} previous={c?.summary.net}>
+          <Tile label="Ahorro" value={s.net} previous={c?.summary.net}>
             {net && <Delta change={net} goodUp />}
           </Tile>
         </div>
         <p className="num mt-2 px-1 text-xs text-muted">
-          Comparado con {current && "las mismas fechas: "}
+          Comparado con {current && "el periodo completo: "}
           {shortDate(previous.from)} - {shortDate(previous.to)}
         </p>
       </section>
@@ -284,14 +280,11 @@ function Row({ label, value, total = false }: { label: string; value: string; to
 function Tile({
   label,
   value,
-  before,
   previous,
   children,
 }: {
   label: string;
   value: number;
-  /** Texto que acompaña al valor anterior: "Antes" o "A 15 dic 2025". */
-  before: string;
   previous?: number;
   children: ReactNode;
 }) {
@@ -302,7 +295,7 @@ function Tile({
       <p className="mt-1 truncate text-xs">{children}</p>
       {previous !== undefined && (
         <p className="num mt-1 text-[11px] leading-tight text-muted">
-          {before}
+          Antes
           <span className="block truncate">{money(previous)}</span>
         </p>
       )}
