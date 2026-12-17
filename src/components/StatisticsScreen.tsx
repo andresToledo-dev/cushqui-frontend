@@ -7,7 +7,7 @@ import { leftScreenState, useAccounts, useCategories, useOverview, useTabScroll 
 import { NEUTRAL } from "@/lib/icons";
 import { comparisonRange, containsNow, periodRange, shortDate, type CompareMode, type PeriodMode } from "@/lib/period";
 import { usePeriod } from "@/lib/period-store";
-import type { Overview, OverviewCategory, OverviewChange, OverviewQuery, OverviewSummary, TxType } from "@/lib/types";
+import type { Overview, OverviewAccount, OverviewCategory, OverviewChange, OverviewQuery, OverviewSummary, TxType } from "@/lib/types";
 import { AccountPickerModal } from "./AccountPickerModal";
 import { FixedScreen, SidebarToggle } from "./AppShell";
 import { PeriodFilter } from "./PeriodFilter";
@@ -135,6 +135,7 @@ export function StatisticsScreen() {
           // Al cambiar de periodo se mantienen los datos anteriores, atenuados, hasta que llegan los nuevos.
           <div className={`mt-4 flex flex-col gap-4 transition-opacity ${isLoading ? "opacity-50" : ""}`}>
             <Summary data={data} current={containsNow(period)} previous={previous} />
+            {data.accounts && <AccountChanges accounts={data.accounts} net={data.summary.net} />}
             <Card title="Ingresos y gastos">
               <FlowChart
                 series={data.series}
@@ -194,7 +195,7 @@ const balanceChange = (s: BalanceSummary) => Math.round((s.closingBalance - s.op
  * Del saldo inicial al final, paso a paso. Las transferencias, los ajustes y las aperturas cambian el saldo pero
  * no son ahorro: si los hay, se muestran los dos subtotales para que se vea por qué no coinciden.
  */
-function BalanceSteps({ summary: s }: { summary: BalanceSummary }) {
+function BalanceSteps({ summary: s, showFinal = false }: { summary: BalanceSummary; showFinal?: boolean }) {
   const change = balanceChange(s);
   const others = ([
     ["Transferencias recibidas", s.transfersIn],
@@ -214,6 +215,7 @@ function BalanceSteps({ summary: s }: { summary: BalanceSummary }) {
         <Row key={label} label={label} value={signed(value)} />
       ))}
       {others.length > 0 && <Row label="Cambio del saldo" value={signed(change)} total />}
+      {showFinal && <Row label="Saldo final" value={money(s.closingBalance)} />}
     </dl>
   );
 }
@@ -409,6 +411,87 @@ function CategoryRow({ category: c, currency }: { category: OverviewCategory; cu
   );
 }
 
+/** Barra desde el centro: a la derecha si el valor es positivo y a la izquierda si es negativo. */
+function CenterBar({ value, max, good }: { value: number; max: number; good: boolean }) {
+  return (
+    <span aria-hidden className="relative mt-1.5 block h-2">
+      <span className="absolute inset-y-0 left-1/2 w-px bg-faint" />
+      {value !== 0 && (
+        <span
+          className={`absolute inset-y-0 ${good ? "bg-income" : "bg-expense"} ${value > 0 ? "left-1/2 ml-0.5 rounded-r-[4px]" : "right-1/2 mr-0.5 rounded-l-[4px]"}`}
+          style={{ width: `calc(${(Math.abs(value) / max) * 50}% - 2px)`, minWidth: 2 }}
+        />
+      )}
+    </span>
+  );
+}
+
+/** En qué cuentas ha acabado el ahorro del periodo (o de cuáles ha salido el dinero). Al tocar una se ve por qué. */
+function AccountChanges({ accounts, net }: { accounts: OverviewAccount[]; net: number }) {
+  // Una cuenta por la que solo pasa dinero no cambia, pero tiene actividad y explica de dónde sale el resto.
+  const active = accounts.filter((a) =>
+    [a.change, a.income, a.expenses, a.transfersIn, a.transfersOut, a.adjustments, a.openings].some((n) => n !== 0),
+  );
+  if (active.length === 0) return null;
+  const idle = accounts.length - active.length;
+  const total = Math.round(active.reduce((acc, a) => acc + a.change, 0) * 100) / 100;
+  const max = Math.max(...active.map((a) => Math.abs(a.change))) || 1;
+
+  return (
+    <Card title={net < 0 ? "De qué cuentas ha salido" : "Dónde está tu ahorro"}>
+      <p className="num flex flex-wrap gap-x-3 text-sm text-muted">
+        <span>
+          Ahorro <span className="font-semibold text-cream">{signed(net)}</span>
+        </span>
+        {total !== net && (
+          <span>
+            Cambio del saldo <span className="font-semibold text-cream">{signed(total)}</span>
+          </span>
+        )}
+      </p>
+      <ul className="mt-1 divide-y divide-line" data-testid="account-changes">
+        {active.map((a) => (
+          <AccountChangeRow key={a.accountId} account={a} max={max} />
+        ))}
+      </ul>
+      {idle > 0 && (
+        <p className="mt-2 text-xs text-muted">
+          {idle === 1 ? "1 cuenta sin movimientos" : `${idle} cuentas sin movimientos`} en el periodo
+        </p>
+      )}
+    </Card>
+  );
+}
+
+function AccountChangeRow({ account: a, max }: { account: OverviewAccount; max: number }) {
+  const { byId } = useAccounts();
+  const [open, setOpen] = useState(false);
+  const view = byId.get(a.accountId);
+  return (
+    <li>
+      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-3 py-3 text-left">
+        <IconBadge icon={view?.icon ?? "archive"} color={view?.color ?? NEUTRAL} size="sm" />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="truncate font-medium">
+              {a.name}
+              {!a.isActive && <span className="text-xs font-normal text-muted"> · cerrada</span>}
+            </span>
+            <span className="num shrink-0 font-semibold">{signed(a.change)}</span>
+          </span>
+          <CenterBar value={a.change} max={max} good={a.change > 0} />
+        </span>
+        <ChevronDown className={`size-4 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="pr-7 pb-3 pl-13">
+          <BalanceSteps summary={a} showFinal />
+        </div>
+      )}
+    </li>
+  );
+}
+
 /** Barras desde el centro: a la derecha lo que sube y a la izquierda lo que baja. */
 function Changes({ categories, goodUp }: { categories: OverviewCategory[]; goodUp: boolean }) {
   const max = Math.max(...categories.map((c) => Math.abs(c.change!.amount)));
@@ -428,13 +511,7 @@ function Changes({ categories, goodUp }: { categories: OverviewCategory[]; goodU
                 </span>
               </span>
             </p>
-            <span aria-hidden className="relative mt-1.5 block h-2">
-              <span className="absolute inset-y-0 left-1/2 w-px bg-faint" />
-              <span
-                className={`absolute inset-y-0 ${up === goodUp ? "bg-income" : "bg-expense"} ${up ? "left-1/2 ml-0.5 rounded-r-[4px]" : "right-1/2 mr-0.5 rounded-l-[4px]"}`}
-                style={{ width: `calc(${(Math.abs(amount) / max) * 50}% - 2px)`, minWidth: 2 }}
-              />
-            </span>
+            <CenterBar value={amount} max={max} good={up === goodUp} />
           </li>
         );
       })}

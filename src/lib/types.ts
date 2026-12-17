@@ -125,6 +125,15 @@ export interface OverviewCategory extends OverviewShare {
   subcategories: OverviewSubcategory[];
 }
 
+/** Una cuenta en el periodo. Aquí sí cuentan las transferencias entre cuentas propias. */
+export interface OverviewAccount extends Omit<OverviewSummary, "transactionCount"> {
+  accountId: string;
+  name: string;
+  isActive: boolean;
+  /** closingBalance - openingBalance. */
+  change: number;
+}
+
 /** GET /statistics/overview: siempre con los valores reales, aunque una cuenta tenga el balance oculto. */
 export interface Overview {
   currency: string;
@@ -135,6 +144,8 @@ export interface Overview {
   } | null;
   series: OverviewPoint[];
   categories: OverviewCategory[];
+  /** De mayor a menor cambio. null si se consulta una sola cuenta. */
+  accounts: OverviewAccount[] | null;
 }
 
 export interface OverviewQuery {
