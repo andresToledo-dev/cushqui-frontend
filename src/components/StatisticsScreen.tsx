@@ -422,16 +422,16 @@ function CenterBar({ value, max, good }: { value: number; max: number; good: boo
   );
 }
 
-/** En qué cuentas ha acabado el ahorro del periodo (o de cuáles ha salido el dinero). Al tocar una se ve por qué. */
+/**
+ * En qué cuentas ha acabado el ahorro del periodo (o de cuáles ha salido el dinero): saldo inicial y final de cada
+ * cuenta que cambió, con el final en verde si subió y en naranja si bajó. Al tocar una se ve por qué.
+ */
 function AccountChanges({ accounts, net }: { accounts: OverviewAccount[]; net: number }) {
-  // Una cuenta por la que solo pasa dinero no cambia, pero tiene actividad y explica de dónde sale el resto.
-  const active = accounts.filter((a) =>
-    [a.change, a.income, a.expenses, a.transfersIn, a.transfersOut, a.adjustments, a.openings].some((n) => n !== 0),
-  );
-  if (active.length === 0) return null;
-  const idle = accounts.length - active.length;
-  const total = Math.round(active.reduce((acc, a) => acc + a.change, 0) * 100) / 100;
-  const max = Math.max(...active.map((a) => Math.abs(a.change))) || 1;
+  // Solo las cuentas cuyo saldo cambió: las demás no explican dónde está el ahorro.
+  const changed = accounts.filter((a) => a.change !== 0);
+  if (changed.length === 0) return null;
+  const idle = accounts.length - changed.length;
+  const total = Math.round(changed.reduce((acc, a) => acc + a.change, 0) * 100) / 100;
 
   return (
     <Card title={net < 0 ? "De qué cuentas ha salido" : "Dónde está tu ahorro"}>
@@ -445,46 +445,83 @@ function AccountChanges({ accounts, net }: { accounts: OverviewAccount[]; net: n
           </span>
         )}
       </p>
-      <ul className="mt-1 divide-y divide-line" data-testid="account-changes">
-        {active.map((a) => (
-          <AccountChangeRow key={a.accountId} account={a} max={max} />
-        ))}
-      </ul>
+      {/* border-separate: con border-collapse las celdas no admiten esquinas redondeadas. */}
+      <table className="-mx-2 mt-3 w-[calc(100%+1rem)] border-separate border-spacing-0 text-sm" data-testid="account-changes">
+        <thead className="text-xs text-muted">
+          <tr>
+            <th className="border-b border-line px-2 py-2 text-left font-medium">Cuenta</th>
+            <th className="border-b border-line px-2 py-2 text-left font-medium">Saldo al inicio → al final</th>
+            <th className="border-b border-line px-2 py-2 text-right font-medium">Cambio</th>
+          </tr>
+        </thead>
+        <tbody>
+          {changed.map((a) => (
+            <AccountChangeRow key={a.accountId} account={a} />
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th className="px-2 pt-2.5 text-left font-semibold" colSpan={2}>
+              Total
+            </th>
+            <td className="num px-2 pt-2.5 text-right font-semibold">{signed(total)}</td>
+          </tr>
+        </tfoot>
+      </table>
       {idle > 0 && (
         <p className="mt-2 text-xs text-muted">
-          {idle === 1 ? "1 cuenta sin movimientos" : `${idle} cuentas sin movimientos`} en el periodo
+          {idle === 1 ? "1 cuenta sin cambios" : `${idle} cuentas sin cambios`} en el periodo
         </p>
       )}
     </Card>
   );
 }
 
-function AccountChangeRow({ account: a, max }: { account: OverviewAccount; max: number }) {
+function AccountChangeRow({ account: a }: { account: OverviewAccount }) {
   const { byId } = useAccounts();
   const [open, setOpen] = useState(false);
   const view = byId.get(a.accountId);
+  // Abierta, la fila y su desglose forman una sola tarjeta: mismo fondo y esquinas redondeadas por fuera.
+  const cell = open ? "bg-surface-2" : "border-b border-line";
   return (
-    <li>
-      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-3 py-3 text-left">
-        <IconBadge icon={view?.icon ?? "archive"} color={view?.color ?? NEUTRAL} size="sm" />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-baseline justify-between gap-3">
-            <span className="truncate font-medium">
+    <>
+      <tr className="align-top">
+        <td className={`py-2.5 pr-2 pl-2 ${cell} ${open ? "rounded-tl-xl" : ""}`}>
+          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex max-w-full items-center gap-2 text-left">
+            <IconBadge icon={view?.icon ?? "archive"} color={view?.color ?? NEUTRAL} size="xs" />
+            <span className="min-w-0">
               {a.name}
-              {!a.isActive && <span className="text-xs font-normal text-muted"> · cerrada</span>}
+              {!a.isActive && <span className="text-xs text-muted"> · cerrada</span>}
             </span>
-            <span className="num shrink-0 font-semibold">{signed(a.change)}</span>
+            <ChevronDown className={`size-3.5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
+          </button>
+        </td>
+        {/* Si no cabe en una línea, el saldo final pasa debajo. */}
+        <td className={`num px-2 py-2.5 ${cell}`}>
+          <span className="whitespace-nowrap text-cream/80">{money(a.openingBalance)} →</span>{" "}
+          <span className={`font-semibold whitespace-nowrap ${a.change > 0 ? "text-income" : "text-expense"}`}>
+            {money(a.closingBalance)}
           </span>
-          <CenterBar value={a.change} max={max} good={a.change > 0} />
-        </span>
-        <ChevronDown className={`size-4 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
+        </td>
+        <td className={`num py-2.5 pr-2 pl-2 text-right font-semibold whitespace-nowrap ${cell} ${open ? "rounded-tr-xl" : ""}`}>
+          {signed(a.change)}
+        </td>
+      </tr>
       {open && (
-        <div className="pr-7 pb-3 pl-13">
-          <BalanceSteps summary={a} showFinal />
-        </div>
+        <>
+          <tr>
+            <td colSpan={3} className="rounded-b-xl bg-surface-2 px-3 pb-3">
+              <div className="border-t border-line pt-2" data-testid="account-detail">
+                <BalanceSteps summary={a} showFinal />
+              </div>
+            </td>
+          </tr>
+          <tr aria-hidden>
+            <td colSpan={3} className="h-2 border-b border-line" />
+          </tr>
+        </>
       )}
-    </li>
+    </>
   );
 }
 
