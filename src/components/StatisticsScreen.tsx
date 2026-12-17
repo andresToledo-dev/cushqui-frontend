@@ -6,8 +6,8 @@ import { money } from "@/lib/format";
 import { leftScreenState, useAccounts, useCategories, useOverview, useTabScroll } from "@/lib/hooks";
 import { NEUTRAL } from "@/lib/icons";
 import { comparisonRange, containsNow, periodRange, shortDate, type CompareMode, type PeriodMode } from "@/lib/period";
-import { usePeriod } from "@/lib/period-store";
-import type { Overview, OverviewCategory, OverviewChange, OverviewQuery, TxType } from "@/lib/types";
+import { useMonthStartDay, usePeriod } from "@/lib/period-store";
+import type { Overview, OverviewAccount, OverviewCategory, OverviewChange, OverviewQuery, OverviewSummary, TxType } from "@/lib/types";
 import { AccountPickerModal } from "./AccountPickerModal";
 import { FixedScreen, SidebarToggle } from "./AppShell";
 import { PeriodFilter } from "./PeriodFilter";
@@ -34,7 +34,6 @@ function readCompare(): CompareMode {
 }
 
 const percent = (n: number) => `${n.toLocaleString("es-ES", { maximumFractionDigits: 1 })} %`;
-const dayFmt = new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" });
 const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${money(Math.abs(n))}`;
 
 /** Estadísticas de un periodo. Los cálculos los hace el backend (GET /statistics/overview). */
@@ -50,6 +49,7 @@ export function StatisticsScreen() {
   const { byId } = useAccounts();
   const account = accountId ? byId.get(accountId) : undefined;
 
+  const monthStartDay = useMonthStartDay();
   const range = periodRange(period);
   const previous = comparisonRange(period, compare);
   const query: OverviewQuery = {
@@ -59,6 +59,8 @@ export function StatisticsScreen() {
     compareTo: previous.to.toISOString(),
     accountId: account?.id,
     groupBy: period.mode === "year" ? "month" : "day",
+    // Explícito, para que las barras del año coincidan con los meses de la app aunque el perfil aún no haya cargado.
+    monthStartDay,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
   const { data, error, isLoading, isValidating, mutate } = useOverview(query);
@@ -135,6 +137,7 @@ export function StatisticsScreen() {
           // Al cambiar de periodo se mantienen los datos anteriores, atenuados, hasta que llegan los nuevos.
           <div className={`mt-4 flex flex-col gap-4 transition-opacity ${isLoading ? "opacity-50" : ""}`}>
             <Summary data={data} current={containsNow(period)} previous={previous} />
+            {data.accounts && <AccountChanges accounts={data.accounts} net={data.summary.net} />}
             <Card title="Ingresos y gastos">
               <FlowChart
                 series={data.series}
@@ -186,24 +189,46 @@ function Delta({ change, goodUp }: { change: OverviewChange; goodUp: boolean }) 
   );
 }
 
-/** Cómo se pasa del saldo inicial al final, y la comparación de ingresos, gastos y ahorro. */
-function Summary({ data, current, previous }: { data: Overview; current: boolean; previous: { from: Date; to: Date } }) {
-  const s = data.summary;
-  const diff = Math.round((s.closingBalance - s.openingBalance) * 100) / 100;
-  const steps: [string, number][] = [
-    ["Ingresos", s.income],
-    ["Gastos", -s.expenses],
+type BalanceSummary = Omit<OverviewSummary, "transactionCount">;
+
+const balanceChange = (s: BalanceSummary) => Math.round((s.closingBalance - s.openingBalance) * 100) / 100;
+
+/**
+ * Del saldo inicial al final, paso a paso. Las transferencias, los ajustes y las aperturas cambian el saldo pero
+ * no son ahorro: si los hay, se muestran los dos subtotales para que se vea por qué no coinciden.
+ */
+function BalanceSteps({ summary: s, showFinal = false }: { summary: BalanceSummary; showFinal?: boolean }) {
+  const change = balanceChange(s);
+  const others = ([
     ["Transferencias recibidas", s.transfersIn],
     ["Transferencias enviadas", -s.transfersOut],
     ["Ajustes de saldo", s.adjustments],
     ["Apertura de cuentas", s.openings],
-  ];
+  ] as [string, number][]).filter(([, value]) => value !== 0);
+  const hasFlow = s.income !== 0 || s.expenses !== 0;
+
+  return (
+    <dl className="text-sm">
+      <Row label="Saldo inicial" value={money(s.openingBalance)} />
+      {s.income !== 0 && <Row label="Ingresos" value={signed(s.income)} />}
+      {s.expenses !== 0 && <Row label="Gastos" value={signed(-s.expenses)} />}
+      {hasFlow && others.length > 0 && <Row label="Ahorro" value={signed(s.net)} total />}
+      {others.map(([label, value]) => (
+        <Row key={label} label={label} value={signed(value)} />
+      ))}
+      {others.length > 0 && <Row label="Cambio del saldo" value={signed(change)} total />}
+      {showFinal && <Row label="Saldo final" value={money(s.closingBalance)} />}
+    </dl>
+  );
+}
+
+/** Cómo se pasa del saldo inicial al final, y la comparación de ingresos, gastos y ahorro. */
+function Summary({ data, current, previous }: { data: Overview; current: boolean; previous: { from: Date; to: Date } }) {
+  const s = data.summary;
+  const diff = balanceChange(s);
   const c = data.comparison;
   // Con un ahorro anterior negativo el porcentaje no se entiende (de −100 a +50 sería "▲ 150 %"): se muestra el importe.
   const net = c && (c.summary.net > 0 ? c.changes.net : { ...c.changes.net, percentage: null });
-
-  // En curso se compara solo hasta el mismo día: se dice la fecha, para no confundirlo con el periodo entero.
-  const before = current ? `A ${dayFmt.format(previous.to)}` : "Antes";
 
   return (
     <>
@@ -219,30 +244,25 @@ function Summary({ data, current, previous }: { data: Overview; current: boolean
           </span>{" "}
           en el periodo
         </p>
-        <dl className="mt-3 border-t border-line pt-3 text-sm" data-testid="balance-steps">
-          <Row label="Saldo inicial" value={money(s.openingBalance)} />
-          {steps
-            .filter(([, value]) => value !== 0)
-            .map(([label, value]) => (
-              <Row key={label} label={label} value={signed(value)} />
-            ))}
-        </dl>
+        <div className="mt-3 border-t border-line pt-3" data-testid="balance-steps">
+          <BalanceSteps summary={s} />
+        </div>
       </section>
 
       <section>
         <div className="grid grid-cols-3 gap-2">
-          <Tile label="Ingresos" value={s.income} before={before} previous={c?.summary.income}>
+          <Tile label="Ingresos" value={s.income} previous={c?.summary.income}>
             {c && <Delta change={c.changes.income} goodUp />}
           </Tile>
-          <Tile label="Gastos" value={s.expenses} before={before} previous={c?.summary.expenses}>
+          <Tile label="Gastos" value={s.expenses} previous={c?.summary.expenses}>
             {c && <Delta change={c.changes.expenses} goodUp={false} />}
           </Tile>
-          <Tile label="Ahorro" value={s.net} before={before} previous={c?.summary.net}>
+          <Tile label="Ahorro" value={s.net} previous={c?.summary.net}>
             {net && <Delta change={net} goodUp />}
           </Tile>
         </div>
         <p className="num mt-2 px-1 text-xs text-muted">
-          Comparado con {current && "las mismas fechas: "}
+          Comparado con {current && "el periodo completo: "}
           {shortDate(previous.from)} - {shortDate(previous.to)}
         </p>
       </section>
@@ -250,11 +270,12 @@ function Summary({ data, current, previous }: { data: Overview; current: boolean
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+/** `total`: subtotal de las líneas anteriores. */
+function Row({ label, value, total = false }: { label: string; value: string; total?: boolean }) {
   return (
-    <div className="flex justify-between gap-3 py-1">
-      <dt className="text-muted">{label}</dt>
-      <dd className="num font-medium">{value}</dd>
+    <div className={`flex justify-between gap-3 py-1 ${total ? "mb-1.5 border-t border-line pt-1.5" : ""}`}>
+      <dt className={total ? "font-semibold" : "text-muted"}>{label}</dt>
+      <dd className={`num ${total ? "font-semibold" : "font-medium"}`}>{value}</dd>
     </div>
   );
 }
@@ -262,14 +283,11 @@ function Row({ label, value }: { label: string; value: string }) {
 function Tile({
   label,
   value,
-  before,
   previous,
   children,
 }: {
   label: string;
   value: number;
-  /** Texto que acompaña al valor anterior: "Antes" o "A 15 dic 2025". */
-  before: string;
   previous?: number;
   children: ReactNode;
 }) {
@@ -280,7 +298,7 @@ function Tile({
       <p className="mt-1 truncate text-xs">{children}</p>
       {previous !== undefined && (
         <p className="num mt-1 text-[11px] leading-tight text-muted">
-          {before}
+          Antes
           <span className="block truncate">{money(previous)}</span>
         </p>
       )}
@@ -389,6 +407,124 @@ function CategoryRow({ category: c, currency }: { category: OverviewCategory; cu
   );
 }
 
+/** Barra desde el centro: a la derecha si el valor es positivo y a la izquierda si es negativo. */
+function CenterBar({ value, max, good }: { value: number; max: number; good: boolean }) {
+  return (
+    <span aria-hidden className="relative mt-1.5 block h-2">
+      <span className="absolute inset-y-0 left-1/2 w-px bg-faint" />
+      {value !== 0 && (
+        <span
+          className={`absolute inset-y-0 ${good ? "bg-income" : "bg-expense"} ${value > 0 ? "left-1/2 ml-0.5 rounded-r-[4px]" : "right-1/2 mr-0.5 rounded-l-[4px]"}`}
+          style={{ width: `calc(${(Math.abs(value) / max) * 50}% - 2px)`, minWidth: 2 }}
+        />
+      )}
+    </span>
+  );
+}
+
+/**
+ * En qué cuentas ha acabado el ahorro del periodo (o de cuáles ha salido el dinero): saldo inicial y final de cada
+ * cuenta que cambió, con el final en verde si subió y en naranja si bajó. Al tocar una se ve por qué.
+ */
+function AccountChanges({ accounts, net }: { accounts: OverviewAccount[]; net: number }) {
+  // Solo las cuentas cuyo saldo cambió: las demás no explican dónde está el ahorro.
+  const changed = accounts.filter((a) => a.change !== 0);
+  if (changed.length === 0) return null;
+  const idle = accounts.length - changed.length;
+  const total = Math.round(changed.reduce((acc, a) => acc + a.change, 0) * 100) / 100;
+
+  return (
+    <Card title={net < 0 ? "De qué cuentas ha salido" : "Dónde está tu ahorro"}>
+      <p className="num flex flex-wrap gap-x-3 text-sm text-muted">
+        <span>
+          Ahorro <span className="font-semibold text-cream">{signed(net)}</span>
+        </span>
+        {total !== net && (
+          <span>
+            Cambio del saldo <span className="font-semibold text-cream">{signed(total)}</span>
+          </span>
+        )}
+      </p>
+      {/* border-separate: con border-collapse las celdas no admiten esquinas redondeadas. */}
+      <table className="-mx-2 mt-3 w-[calc(100%+1rem)] border-separate border-spacing-0 text-sm" data-testid="account-changes">
+        <thead className="text-xs text-muted">
+          <tr>
+            <th className="border-b border-line px-2 py-2 text-left font-medium">Cuenta</th>
+            <th className="border-b border-line px-2 py-2 text-left font-medium">Saldo al inicio → al final</th>
+            <th className="border-b border-line px-2 py-2 text-right font-medium">Cambio</th>
+          </tr>
+        </thead>
+        <tbody>
+          {changed.map((a) => (
+            <AccountChangeRow key={a.accountId} account={a} />
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th className="px-2 pt-2.5 text-left font-semibold" colSpan={2}>
+              Total
+            </th>
+            <td className="num px-2 pt-2.5 text-right font-semibold">{signed(total)}</td>
+          </tr>
+        </tfoot>
+      </table>
+      {idle > 0 && (
+        <p className="mt-2 text-xs text-muted">
+          {idle === 1 ? "1 cuenta sin cambios" : `${idle} cuentas sin cambios`} en el periodo
+        </p>
+      )}
+    </Card>
+  );
+}
+
+function AccountChangeRow({ account: a }: { account: OverviewAccount }) {
+  const { byId } = useAccounts();
+  const [open, setOpen] = useState(false);
+  const view = byId.get(a.accountId);
+  // Abierta, la fila y su desglose forman una sola tarjeta: mismo fondo y esquinas redondeadas por fuera.
+  const cell = open ? "bg-surface-2" : "border-b border-line";
+  return (
+    <>
+      <tr className="align-top">
+        <td className={`py-2.5 pr-2 pl-2 ${cell} ${open ? "rounded-tl-xl" : ""}`}>
+          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex max-w-full items-center gap-2 text-left">
+            <IconBadge icon={view?.icon ?? "archive"} color={view?.color ?? NEUTRAL} size="xs" />
+            <span className="min-w-0">
+              {a.name}
+              {!a.isActive && <span className="text-xs text-muted"> · cerrada</span>}
+            </span>
+            <ChevronDown className={`size-3.5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
+          </button>
+        </td>
+        {/* Si no cabe en una línea, el saldo final pasa debajo. */}
+        <td className={`num px-2 py-2.5 ${cell}`}>
+          <span className="whitespace-nowrap text-cream/80">{money(a.openingBalance)} →</span>{" "}
+          <span className={`font-semibold whitespace-nowrap ${a.change > 0 ? "text-income" : "text-expense"}`}>
+            {money(a.closingBalance)}
+          </span>
+        </td>
+        <td className={`num py-2.5 pr-2 pl-2 text-right font-semibold whitespace-nowrap ${cell} ${open ? "rounded-tr-xl" : ""}`}>
+          {signed(a.change)}
+        </td>
+      </tr>
+      {open && (
+        <>
+          <tr>
+            <td colSpan={3} className="rounded-b-xl bg-surface-2 px-3 pb-3">
+              <div className="border-t border-line pt-2" data-testid="account-detail">
+                <BalanceSteps summary={a} showFinal />
+              </div>
+            </td>
+          </tr>
+          <tr aria-hidden>
+            <td colSpan={3} className="h-2 border-b border-line" />
+          </tr>
+        </>
+      )}
+    </>
+  );
+}
+
 /** Barras desde el centro: a la derecha lo que sube y a la izquierda lo que baja. */
 function Changes({ categories, goodUp }: { categories: OverviewCategory[]; goodUp: boolean }) {
   const max = Math.max(...categories.map((c) => Math.abs(c.change!.amount)));
@@ -408,13 +544,7 @@ function Changes({ categories, goodUp }: { categories: OverviewCategory[]; goodU
                 </span>
               </span>
             </p>
-            <span aria-hidden className="relative mt-1.5 block h-2">
-              <span className="absolute inset-y-0 left-1/2 w-px bg-faint" />
-              <span
-                className={`absolute inset-y-0 ${up === goodUp ? "bg-income" : "bg-expense"} ${up ? "left-1/2 ml-0.5 rounded-r-[4px]" : "right-1/2 mr-0.5 rounded-l-[4px]"}`}
-                style={{ width: `calc(${(Math.abs(amount) / max) * 50}% - 2px)`, minWidth: 2 }}
-              />
-            </span>
+            <CenterBar value={amount} max={max} good={up === goodUp} />
           </li>
         );
       })}

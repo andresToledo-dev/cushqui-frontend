@@ -2,7 +2,11 @@
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
-import { dayMonth, MONTHS, weeksOfMonth, type Period } from "@/lib/period";
+import { api } from "@/lib/api";
+import { dayMonth, MAX_MONTH_START_DAY, MONTHS, weeksOfMonth, type Period } from "@/lib/period";
+import { setMonthStart, useMonthStartDay } from "@/lib/period-store";
+import { useMe } from "@/lib/hooks";
+import { useToast } from "./Toast";
 import { Button, Modal } from "./ui";
 
 const YEARS_BACK = 8;
@@ -145,6 +149,7 @@ function PickerBody({ value, onClose, onSelect }: { value: Period; onClose: () =
         })}
       </div>
       )}
+      <MonthStartSetting />
       <div className="mt-5 grid grid-cols-2 gap-3">
         <Button variant="secondary" onClick={onClose}>
           Cancelar
@@ -159,5 +164,55 @@ function PickerBody({ value, onClose, onSelect }: { value: Period; onClose: () =
         </Button>
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Día en que empieza el mes, normalmente el de cobro. Se guarda en el perfil y se aplica a todas las pantallas
+ * y cuentas. Con 27, "Diciembre" va del 27 de noviembre al 26 de diciembre.
+ */
+function MonthStartSetting() {
+  const toast = useToast();
+  const { mutate } = useMe();
+  const day = useMonthStartDay();
+  const [saving, setSaving] = useState(false);
+
+  const change = async (next: number) => {
+    const before = day;
+    setMonthStart(next);
+    setSaving(true);
+    try {
+      await mutate(api.updateMe({ monthStartDay: next }), { revalidate: false });
+    } catch (e) {
+      setMonthStart(before);
+      toast(e instanceof Error ? e.message : "No se pudo guardar el día de inicio", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-2xl bg-surface px-4 py-3">
+      <label className="flex items-center justify-between gap-3 text-sm">
+        <span className="font-medium">El mes empieza el día</span>
+        <select
+          value={day}
+          disabled={saving}
+          onChange={(e) => change(Number(e.target.value))}
+          className="num h-9 rounded-xl bg-surface-2 px-3 font-semibold text-cream outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+        >
+          {Array.from({ length: MAX_MONTH_START_DAY }, (_, i) => i + 1).map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="mt-1.5 text-xs text-muted">
+        {day === 1
+          ? "Meses del calendario. Si cobras a final de mes, elige el día de cobro."
+          : `Cada mes va del día ${day} al ${day - 1} del mes siguiente y se llama como el mes en que termina. Se aplica a todas las cuentas.`}
+      </p>
+    </div>
   );
 }
