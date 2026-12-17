@@ -7,7 +7,7 @@ import { leftScreenState, useAccounts, useCategories, useOverview, useTabScroll 
 import { NEUTRAL } from "@/lib/icons";
 import { comparisonRange, containsNow, periodRange, shortDate, type CompareMode, type PeriodMode } from "@/lib/period";
 import { usePeriod } from "@/lib/period-store";
-import type { Overview, OverviewCategory, OverviewChange, OverviewQuery, TxType } from "@/lib/types";
+import type { Overview, OverviewCategory, OverviewChange, OverviewQuery, OverviewSummary, TxType } from "@/lib/types";
 import { AccountPickerModal } from "./AccountPickerModal";
 import { FixedScreen, SidebarToggle } from "./AppShell";
 import { PeriodFilter } from "./PeriodFilter";
@@ -186,18 +186,42 @@ function Delta({ change, goodUp }: { change: OverviewChange; goodUp: boolean }) 
   );
 }
 
-/** Cómo se pasa del saldo inicial al final, y la comparación de ingresos, gastos y ahorro. */
-function Summary({ data, current, previous }: { data: Overview; current: boolean; previous: { from: Date; to: Date } }) {
-  const s = data.summary;
-  const diff = Math.round((s.closingBalance - s.openingBalance) * 100) / 100;
-  const steps: [string, number][] = [
-    ["Ingresos", s.income],
-    ["Gastos", -s.expenses],
+type BalanceSummary = Omit<OverviewSummary, "transactionCount">;
+
+const balanceChange = (s: BalanceSummary) => Math.round((s.closingBalance - s.openingBalance) * 100) / 100;
+
+/**
+ * Del saldo inicial al final, paso a paso. Las transferencias, los ajustes y las aperturas cambian el saldo pero
+ * no son ahorro: si los hay, se muestran los dos subtotales para que se vea por qué no coinciden.
+ */
+function BalanceSteps({ summary: s }: { summary: BalanceSummary }) {
+  const change = balanceChange(s);
+  const others = ([
     ["Transferencias recibidas", s.transfersIn],
     ["Transferencias enviadas", -s.transfersOut],
     ["Ajustes de saldo", s.adjustments],
     ["Apertura de cuentas", s.openings],
-  ];
+  ] as [string, number][]).filter(([, value]) => value !== 0);
+  const hasFlow = s.income !== 0 || s.expenses !== 0;
+
+  return (
+    <dl className="text-sm">
+      <Row label="Saldo inicial" value={money(s.openingBalance)} />
+      {s.income !== 0 && <Row label="Ingresos" value={signed(s.income)} />}
+      {s.expenses !== 0 && <Row label="Gastos" value={signed(-s.expenses)} />}
+      {hasFlow && others.length > 0 && <Row label="Ahorro" value={signed(s.net)} total />}
+      {others.map(([label, value]) => (
+        <Row key={label} label={label} value={signed(value)} />
+      ))}
+      {others.length > 0 && <Row label="Cambio del saldo" value={signed(change)} total />}
+    </dl>
+  );
+}
+
+/** Cómo se pasa del saldo inicial al final, y la comparación de ingresos, gastos y ahorro. */
+function Summary({ data, current, previous }: { data: Overview; current: boolean; previous: { from: Date; to: Date } }) {
+  const s = data.summary;
+  const diff = balanceChange(s);
   const c = data.comparison;
   // Con un ahorro anterior negativo el porcentaje no se entiende (de −100 a +50 sería "▲ 150 %"): se muestra el importe.
   const net = c && (c.summary.net > 0 ? c.changes.net : { ...c.changes.net, percentage: null });
@@ -219,14 +243,9 @@ function Summary({ data, current, previous }: { data: Overview; current: boolean
           </span>{" "}
           en el periodo
         </p>
-        <dl className="mt-3 border-t border-line pt-3 text-sm" data-testid="balance-steps">
-          <Row label="Saldo inicial" value={money(s.openingBalance)} />
-          {steps
-            .filter(([, value]) => value !== 0)
-            .map(([label, value]) => (
-              <Row key={label} label={label} value={signed(value)} />
-            ))}
-        </dl>
+        <div className="mt-3 border-t border-line pt-3" data-testid="balance-steps">
+          <BalanceSteps summary={s} />
+        </div>
       </section>
 
       <section>
@@ -250,11 +269,12 @@ function Summary({ data, current, previous }: { data: Overview; current: boolean
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+/** `total`: subtotal de las líneas anteriores. */
+function Row({ label, value, total = false }: { label: string; value: string; total?: boolean }) {
   return (
-    <div className="flex justify-between gap-3 py-1">
-      <dt className="text-muted">{label}</dt>
-      <dd className="num font-medium">{value}</dd>
+    <div className={`flex justify-between gap-3 py-1 ${total ? "mb-1.5 border-t border-line pt-1.5" : ""}`}>
+      <dt className={total ? "font-semibold" : "text-muted"}>{label}</dt>
+      <dd className={`num ${total ? "font-semibold" : "font-medium"}`}>{value}</dd>
     </div>
   );
 }
