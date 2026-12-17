@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type Mouse
 import { useSWRConfig } from "swr";
 import { api, LOGOUT_EVENT, tokens } from "@/lib/api";
 import { forgetLeftScreens, useMe, useUnclassifiedCount } from "@/lib/hooks";
+import { setMonthStart } from "@/lib/period-store";
 import { Spinner } from "./ui";
 
 const NAV = [
@@ -121,6 +122,10 @@ function Sidebar() {
   const router = useRouter();
   const { toggle } = useSidebar();
   const { data: me } = useMe();
+  // El perfil manda: así el día de inicio de mes es el mismo en el móvil y en el ordenador.
+  useEffect(() => {
+    if (me?.monthStartDay) setMonthStart(me.monthStartDay);
+  }, [me?.monthStartDay]);
   const pending = useUnclassifiedCount();
   const { cache } = useSWRConfig();
 

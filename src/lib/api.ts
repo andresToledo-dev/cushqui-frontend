@@ -166,6 +166,7 @@ export const api = {
     request<Tokens>("/auth/register", { method: "POST", body: { email, password, name, invitationCode }, auth: false }),
   logout: () => request<void>("/auth/logout", { method: "POST" }, false),
   me: () => request<User>("/auth/me"),
+  updateMe: (body: { name?: string; monthStartDay?: number }) => request<User>("/users/me", { method: "PATCH", body }),
 
   accounts: () => request<Account[]>("/accounts"),
   createAccount: (body: AccountInput) => request<Account>("/accounts", { method: "POST", body }),

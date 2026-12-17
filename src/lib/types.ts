@@ -13,6 +13,8 @@ export interface User {
   name: string;
   /** ADMIN puede crear invitaciones. */
   role?: UserRole;
+  /** Día en que empieza cada mes (el de cobro), de 1 a 28. 1 = meses del calendario. */
+  monthStartDay?: number;
 }
 
 export interface Tokens {
@@ -156,6 +158,8 @@ export interface OverviewQuery {
   accountId?: string;
   groupBy: "day" | "month";
   timeZone: string;
+  /** Día en que empieza cada mes de la serie con groupBy "month". */
+  monthStartDay: number;
 }
 
 export interface Dashboard {

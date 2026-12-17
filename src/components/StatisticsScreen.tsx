@@ -6,7 +6,7 @@ import { money } from "@/lib/format";
 import { leftScreenState, useAccounts, useCategories, useOverview, useTabScroll } from "@/lib/hooks";
 import { NEUTRAL } from "@/lib/icons";
 import { comparisonRange, containsNow, periodRange, shortDate, type CompareMode, type PeriodMode } from "@/lib/period";
-import { usePeriod } from "@/lib/period-store";
+import { useMonthStartDay, usePeriod } from "@/lib/period-store";
 import type { Overview, OverviewAccount, OverviewCategory, OverviewChange, OverviewQuery, OverviewSummary, TxType } from "@/lib/types";
 import { AccountPickerModal } from "./AccountPickerModal";
 import { FixedScreen, SidebarToggle } from "./AppShell";
@@ -49,6 +49,7 @@ export function StatisticsScreen() {
   const { byId } = useAccounts();
   const account = accountId ? byId.get(accountId) : undefined;
 
+  const monthStartDay = useMonthStartDay();
   const range = periodRange(period);
   const previous = comparisonRange(period, compare);
   const query: OverviewQuery = {
@@ -58,6 +59,8 @@ export function StatisticsScreen() {
     compareTo: previous.to.toISOString(),
     accountId: account?.id,
     groupBy: period.mode === "year" ? "month" : "day",
+    // Explícito, para que las barras del año coincidan con los meses de la app aunque el perfil aún no haya cargado.
+    monthStartDay,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
   const { data, error, isLoading, isValidating, mutate } = useOverview(query);
